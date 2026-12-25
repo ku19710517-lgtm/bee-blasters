@@ -128,14 +128,15 @@ await page.evaluate(() => {
 await page.waitForTimeout(250);
 await page.screenshot({ path: DIR + '/bee_life.png' });
 
-// 9. the legend must list all SIX pickups
+// 9. the legend must list every pickup plus the boss
 out.legend = await page.evaluate(() => {
   const items = [...document.querySelectorAll('#legend .lg')];
   return { count: items.length,
            texts: items.map(i => i.textContent.trim()),
-           hasLife: items.some(i => i.textContent.includes('額外生命')) };
+           hasLife: items.some(i => i.textContent.includes('額外生命')),
+           hasBoss: items.some(i => i.textContent.includes('大魔王')) };
 });
-out.legendOk = out.legend.count === 6 && out.legend.hasLife;
+out.legendOk = out.legend.count === 7 && out.legend.hasLife && out.legend.hasBoss;
 
 out.errors = errors.slice(0, 8);
 console.log(JSON.stringify(out, null, 1));

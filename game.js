@@ -74,6 +74,8 @@ const sfx = (() => {
     over(){  tone(300, 0.55, 'sawtooth', 0.07, -230); },
     pickup(){ tone(660, 0.09, 'triangle', 0.05); setTimeout(()=>tone(990,0.12,'triangle',0.05), 80); },
     shield(){ tone(300, 0.26, 'sine', 0.06, 420); tone(700, 0.14, 'triangle', 0.035, -200); },
+    boss(){ tone(110, 0.55, 'sawtooth', 0.08, 60); tone(220, 0.30, 'square', 0.04, -80); },
+    bossShot(){ tone(240, 0.10, 'sawtooth', 0.035, -60); },
     toggle(){ muted = !muted; return !muted; },
     get muted(){ return muted; },
   };
@@ -96,7 +98,31 @@ const CFG = {
   dropFall: 105,          // how fast a dropped item sinks
   itemLife: 7.5,          // seconds before an unpicked item disappears
   itemR: 15,
+
+  /* ------------------------------------------------------------- THE BOSS
+     Every 5th wave is a boss wave: one enormous bee king shows up with a
+     couple of escorts.  It is big enough to need real aim, it sweeps the
+     top of the screen, it dives at the player, and it fires volleys. */
+  bossEvery: 5,           // a boss appears on wave 5, 10, 15, ...
+  bossHpBase: 40,         // boss HP = base + perWave * wave
+  bossHpPerWave: 8,
+  bossR: 62,              // the boss is three times the size of a bee (desktop)
+  bossRSmall: 46,         // smaller on a phone, so it fits the narrow screen
+  bossHoverY: 250,        // desktop: low enough that the health bar clears the HUD
+  bossHoverYSmall: 232,   // phone: the gear bar sits lower, so it clears that
+  bossSpeed: 74,          // horizontal sweep speed
+  bossBulletSpeed: 205,   // its shots are slower than a bee's - dodgeable
+  bossFireRate: 1.55,     // seconds between volleys
+  bossVolley: 3,          // bullets per volley
+  bossDiveEvery: 4.2,     // seconds before it dives at the player
+  bossEscortRows: 2,      // a thin escort line above the boss
+  bossScore: 300,         // bonus for killing it
 };
+
+/* A phone is narrow: the boss is scaled down and hovers lower so its
+   health bar never lands on the HUD. */
+function bossRadius(){ return W < 560 ? CFG.bossRSmall : CFG.bossR; }
+function bossHover(){ return W < 560 ? CFG.bossHoverYSmall : CFG.bossHoverY; }
 
 /* ------------------------------------------------------------------ ITEMS
    Four weapons plus one shield.  A killed bee drops one of these, it falls
@@ -138,6 +164,7 @@ const ITEM_KEYS = Object.keys(ITEMS);
 /* ------------------------------------------------------------------ STATE */
 const player = { x: 0, y: 0, r: 17, cool: 0, inv: 0, alive: true };
 let bees = [], bullets = [], ebullets = [], blasts = [], floaters = [], stars = [];
+let boss = null;             // the boss bee king (only on boss waves)
 let items = [];               // falling pickups
 let weapon = null;            // current weapon key (null = default)
 let weaponT = 0;              // seconds left on the current weapon
@@ -241,11 +268,15 @@ el.go.addEventListener('click', startGame);
 /* ------------------------------------------------------------------ WAVE */
 function makeWave(w){
   bees = [];
+  boss = null;
   const {cols, rows, beeR} = CFG;
   const cx = W/2, top = 96;
   const gapX = 78, gapY = 66;
+  // Every 5th wave is a boss wave: the king arrives with a thin escort line.
+  const isBossWave = (w % CFG.bossEvery === 0);
+  const rowsToUse = isBossWave ? CFG.bossEscortRows : rows;
   const originX = cx - (cols-1)*gapX/2;
-  for (let r = 0; r < rows; r++){
+  for (let r = 0; r < rowsToUse; r++){
     for (let c = 0; c < cols; c++){
       const hx = originX + c*gapX + (r%2 ? gapX*0.5 : 0);
       const hy = top + r*gapY;
@@ -258,7 +289,112 @@ function makeWave(w){
       });
     }
   }
+  if (isBossWave) spawnBoss(w);
   waveClearT = 0;
+}
+
+/* ------------------------------------------------------------------ BOSS
+   The bee king.  It is its own entity (not one of the bees) because it
+   needs a health bar, a much bigger body, and a sweep-and-dive pattern. */
+function spawnBoss(w){
+  const hp = CFG.bossHpBase + CFG.bossHpPerWave * w;
+  const R = bossRadius();
+  boss = {
+    x: W/2, y: -R,                   // slides down into place
+    hx: W/2, hy: bossHover(),
+    r: R,
+    hp, maxHp: hp,
+    state: 'enter', t: 0,
+    dir: 1,
+    vx: 0, vy: 0,            // must be numbers: lerp() on undefined gives NaN
+    fireT: CFG.bossFireRate,       // first volley comes after a beat
+    diveT: CFG.bossDiveEvery,
+    phase: rand(0, TAU),
+    flash: 0,
+    dead: false,
+  };
+  sfx.boss();
+  setMsg('大魔王出現！', `第 ${w} 波 · 蜂王`, 2.0);
+}
+
+function updateBoss(dt){
+  if (!boss) return;
+  const b = boss;
+  if (b.flash > 0) b.flash -= dt;
+  b.t += dt;
+
+  if (b.state === 'enter'){
+    // slide down from the top
+    b.y = lerp(b.y, b.hy, Math.min(1, dt*2.4));
+    if (Math.abs(b.y - b.hy) < 3){ b.y = b.hy; b.state = 'hover'; b.t = 0; }
+  } else if (b.state === 'hover'){
+    // sweep left and right, bobbing gently
+    b.x += b.dir * CFG.bossSpeed * dt;
+    if (b.x < b.r + 20){ b.x = b.r + 20; b.dir = 1; }
+    if (b.x > W - b.r - 20){ b.x = W - b.r - 20; b.dir = -1; }
+    b.y = b.hy + Math.sin(b.t*1.5 + b.phase) * 12;
+
+    // fire a volley of aimed shots
+    b.fireT -= dt;
+    if (b.fireT <= 0){
+      b.fireT = CFG.bossFireRate;
+      const base = Math.atan2(player.y - b.y, player.x - b.x);
+      for (let i=0;i<CFG.bossVolley;i++){
+        const a = base + (i - (CFG.bossVolley-1)/2) * 0.28;
+        ebullets.push({x: b.x + Math.cos(a)*b.r*0.8, y: b.y + Math.sin(a)*b.r*0.8,
+                       vx: Math.cos(a)*CFG.bossBulletSpeed,
+                       vy: Math.sin(a)*CFG.bossBulletSpeed, life: 6, boss: true});
+      }
+      sfx.bossShot();
+    }
+
+    // now and then, dive at the player
+    b.diveT -= dt;
+    if (b.diveT <= 0){
+      b.diveT = CFG.bossDiveEvery;
+      b.state = 'dive'; b.t = 0;
+    }
+  } else if (b.state === 'dive'){
+    const dx = player.x - b.x, dy = player.y - b.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const sp = CFG.diveSpeed * 0.85;
+    b.vx = lerp(b.vx, (dx/d)*sp, Math.min(1, dt*2.0));
+    b.vy = lerp(b.vy, (dy/d)*sp, Math.min(1, dt*2.0));
+    b.x += b.vx*dt; b.y += b.vy*dt;
+    if (b.t > 1.8 || b.y > H + 90){ b.state = 'return'; b.t = 0; }
+  } else if (b.state === 'return'){
+    const dx = b.hx - b.x, dy = b.hy - b.y;
+    b.x += dx * Math.min(1, dt*2.2);
+    b.y += dy * Math.min(1, dt*2.2);
+    if (Math.hypot(dx, dy) < 10){ b.state = 'hover'; b.t = 0; }
+  }
+
+  // the boss is a moving wall: touching it hurts
+  if (player.alive && player.inv <= 0 && !b.dead){
+    const dx = b.x - player.x, dy = b.y - player.y;
+    const rr = b.r*0.72 + player.r;
+    if (dx*dx + dy*dy < rr*rr) hurtPlayer();
+  }
+}
+
+/* The boss dies: a big explosion, a big bonus, and a guaranteed drop.
+   The wave is only cleared once the boss is gone AND the escorts are. */
+function killBoss(){
+  if (!boss || boss.dead) return;
+  boss.dead = true;
+  boom(boss.x, boss.y, true);
+  boom(boss.x + 30, boss.y + 20, true);
+  sfx.boom();
+  const pts = CFG.bossScore + wave * 10;
+  score += pts;
+  floatText(boss.x, boss.y - 20, '+' + pts, '#ff9f1c');
+  // The king always drops something good.
+  const key = Math.random() < 0.5 ? 'life' : 'shield';
+  items.push({key, x: boss.x, y: boss.y, vy: CFG.dropFall, life: CFG.itemLife,
+              spin: 0, born: tGlobal});
+  dropCount++;
+  setMsg('大魔王擊敗！', `+${pts} 分 · 掉落${ITEMS[key].name}`, 2.0);
+  syncHud();
 }
 
 /* ------------------------------------------------------------------ BLOWS */
@@ -388,10 +524,18 @@ function fireWeapon(ang){
 function nearestBeeAbove(x, y){
   let best = null, bd = Infinity;
   for (const b of bees){
-    if (b.dead || b.state !== 'formation') continue;
+    // NB: makeWave creates bees with state 'form', not 'formation' - the old
+    // check never matched, so thumb mode never actually locked on.
+    if (b.dead || b.state !== 'form') continue;
     const dx = b.x - x, dy = b.y - y;
     const d = dx*dx + dy*dy;
     if (dy < -10 && d < bd){ bd = d; best = b; }
+  }
+  // The boss is always worth shooting at.
+  if (boss && !boss.dead && boss.y < y - 10){
+    const dx = boss.x - x, dy = boss.y - y;
+    const d = dx*dx + dy*dy;
+    if (d < bd){ bd = d; best = boss; }
   }
   return best;
 }
@@ -579,6 +723,20 @@ function updateBullets(dt){
     const b = bullets[i];
     b.x += b.vx*dt; b.y += b.vy*dt; b.life -= dt;
     if (b.life <= 0 || b.x < -30 || b.x > W+30 || b.y < -30 || b.y > H+30){ bullets.splice(i,1); continue; }
+    // hit the boss?
+    if (boss && !boss.dead){
+      const dx = boss.x - b.x, dy = boss.y - b.y;
+      const rr = boss.r + (b.r || 3);
+      if (dx*dx + dy*dy < rr*rr){
+        boss.hp -= 1;
+        boss.flash = 0.12;
+        sfx.hit();
+        if (boss.hp <= 0) killBoss();
+        else boom(b.x, b.y, false);
+        if (b.pierce > 0){ b.pierce--; }
+        else { bullets.splice(i,1); break; }
+      }
+    }
     // hit a bee?
     for (const q of bees){
       if (q.dead) continue;
@@ -610,8 +768,8 @@ function updateBullets(dt){
   // remove dead bees
   for (let i=bees.length-1; i>=0; i--) if (bees[i].dead) bees.splice(i,1);
 
-  // wave cleared?
-  if (bees.length === 0 && state === 'playing'){
+  // wave cleared?  On a boss wave the boss must be dead as well.
+  if (bees.length === 0 && (!boss || boss.dead) && state === 'playing'){
     waveClearT += dt;
     if (waveClearT === dt){           // first frame of the clear
       wave++;
@@ -752,6 +910,110 @@ function drawBee(b, t){
     for (let i=0;i<b.hp;i++) ctx.fillRect(-4 + i*9, -R*0.92, 6, 3.5);
   }
   ctx.restore();
+}
+
+/* ------------------------------------------------------------------ BOSS ART
+   A much bigger bee with a crown and a health bar above it. */
+function drawBoss(t){
+  if (!boss) return;
+  const b = boss;
+  const R = b.r;
+  ctx.save();
+  ctx.translate(b.x, b.y);
+
+  // menace glow
+  const glow = ctx.createRadialGradient(0, 0, R*0.5, 0, 0, R*1.7);
+  glow.addColorStop(0, 'rgba(255,60,60,0.30)');
+  glow.addColorStop(1, 'rgba(255,60,60,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, R*1.7, 0, TAU); ctx.fill();
+
+  // wings (bigger, slower flap - a heavy king)
+  const flap = Math.sin(t*11 + b.phase) * 0.5;
+  ctx.fillStyle = 'rgba(255,190,190,0.55)';
+  ctx.strokeStyle = 'rgba(220,90,90,0.85)';
+  ctx.lineWidth = 2.4;
+  for (const s of [-1, 1]){
+    ctx.save();
+    ctx.translate(s*R*0.52, -R*0.34);
+    ctx.rotate(s*(0.42 + flap*0.42));
+    ctx.beginPath();
+    ctx.ellipse(0, 0, R*0.72, R*0.36, 0, 0, TAU);
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // body - a dark, armoured red-gold
+  const g = ctx.createLinearGradient(0, -R, 0, R);
+  g.addColorStop(0, '#ffe08a'); g.addColorStop(0.45, '#ffb020'); g.addColorStop(1, '#a83000');
+  ctx.fillStyle = b.flash > 0 ? '#ffffff' : g;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, R*0.80, R*0.64, 0, 0, TAU);
+  ctx.fill();
+
+  // stripes
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(0,0,R*0.80,R*0.64,0,0,TAU); ctx.clip();
+  ctx.fillStyle = '#3a1400';
+  ctx.fillRect(-R*0.80, -R*0.18, R*1.60, R*0.19);
+  ctx.fillRect(-R*0.80,  R*0.12, R*1.60, R*0.17);
+  ctx.restore();
+
+  // outline
+  ctx.strokeStyle = 'rgba(50,10,0,0.65)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(0,0,R*0.80,R*0.64,0,0,TAU); ctx.stroke();
+
+  // angry eyes
+  ctx.fillStyle = '#1b0d00';
+  ctx.beginPath(); ctx.arc(-R*0.30, -R*0.10, R*0.17, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc( R*0.30, -R*0.10, R*0.17, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(-R*0.34, -R*0.16, R*0.07, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc( R*0.26, -R*0.16, R*0.07, 0, TAU); ctx.fill();
+
+  // crown - this is what makes it read as the boss
+  ctx.fillStyle = '#ffd23f';
+  ctx.strokeStyle = '#a97a00'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-R*0.42, -R*0.58);
+  ctx.lineTo(-R*0.42, -R*1.02);
+  ctx.lineTo(-R*0.21, -R*0.74);
+  ctx.lineTo(0, -R*1.08);
+  ctx.lineTo(R*0.21, -R*0.74);
+  ctx.lineTo(R*0.42, -R*1.02);
+  ctx.lineTo(R*0.42, -R*0.58);
+  ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // crown gems
+  ctx.fillStyle = '#ff4f8b';
+  ctx.beginPath(); ctx.arc(0, -R*0.80, R*0.09, 0, TAU); ctx.fill();
+
+  // big stinger
+  ctx.fillStyle = '#3a1400';
+  ctx.beginPath();
+  ctx.moveTo(0, R*0.58); ctx.lineTo(-R*0.16, R*1.00); ctx.lineTo(R*0.16, R*1.00);
+  ctx.closePath(); ctx.fill();
+
+  ctx.restore();
+
+  // health bar above the boss
+  if (!b.dead){
+    const bw = R*2.0, bh = 12, bx = b.x - bw/2, by = b.y - R - 30;
+    ctx.fillStyle = 'rgba(8,10,20,0.80)';
+    ctx.fillRect(bx-2, by-2, bw+4, bh+4);
+    ctx.strokeStyle = 'rgba(255,210,63,0.85)'; ctx.lineWidth = 2;
+    ctx.strokeRect(bx-2, by-2, bw+4, bh+4);
+    const frac = clamp(b.hp / b.maxHp, 0, 1);
+    const hg = ctx.createLinearGradient(bx, 0, bx+bw, 0);
+    hg.addColorStop(0, '#ff3b30'); hg.addColorStop(1, '#ffd23f');
+    ctx.fillStyle = hg;
+    ctx.fillRect(bx, by, bw*frac, bh);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('蜂王', b.x, by - 8);
+    ctx.textAlign = 'left';
+  }
 }
 
 function drawPlayer(t){
@@ -1037,6 +1299,8 @@ function render(t){
   }
   // bees
   for (const b of bees) drawBee(b, t);
+  // the boss draws behind the bees but in front of the background
+  drawBoss(t);
   // dropped items
   for (const it of items) drawItem(it, t);
   // player
@@ -1140,6 +1404,7 @@ function tick(ts){
   if (state === 'playing'){
     updatePlayer(dt);
     updateBees(dt);
+    updateBoss(dt);
     updateBullets(dt);
     updateEnemyBullets(dt);
     updateItems(dt);
@@ -1201,7 +1466,7 @@ window.__bee = {
   /** Reset the run to a clean, alive state (test helper). */
   reset(){ score = 0; wave = 1; lives = CFG.lives; weapon = null; weaponT = 0; shields = 0;
           items = []; bullets = []; ebullets = []; blasts = []; floaters = []; dropCount = 0;
-          totalShots = 0; shotCount = 0;
+          totalShots = 0; shotCount = 0; boss = null;
           state = 'playing'; makeWave(1); resetPlayer(); syncHud(); return true; },
   /** Set lives directly (test helper). */
   setLives(n){ lives = n; syncHud(); return lives; },
@@ -1227,7 +1492,7 @@ window.__bee = {
     const dt = 1/60;
     for (let i=0;i<seconds*60;i++){
       tGlobal += dt;
-      updatePlayer(dt); updateBees(dt); updateBullets(dt); updateEnemyBullets(dt); updateItems(dt); updateFx(dt);
+      updatePlayer(dt); updateBees(dt); updateBoss(dt); updateBullets(dt); updateEnemyBullets(dt); updateItems(dt); updateFx(dt);
     }
     return { score, wave, lives, bees: bees.length, state };
   },
@@ -1244,5 +1509,18 @@ window.__bee = {
   clearWave(){ for (const b of bees){ b.dead = true; b.hp = 0; } },
   /** Invulnerability, so a test can observe gameplay without dying. */
   godMode(on){ player.inv = on ? 1e9 : 0; return player.inv; },
+
+  /* ---------------------------------------------------------------- BOSS */
+  /** The current boss, or null on a normal wave. */
+  boss(){ return boss ? { x:Math.round(boss.x), y:Math.round(boss.y), r:boss.r,
+                          hp:boss.hp, maxHp:boss.maxHp, state:boss.state, dead:boss.dead } : null; },
+  /** Jump straight to a wave (so a boss wave can be reached without playing). */
+  gotoWave(w){ wave = w; makeWave(w); resetPlayer(); syncHud(); return { wave, boss: !!boss }; },
+  /** Damage the boss by n points (test helper). */
+  damageBoss(n=1){ if (!boss) return null; boss.hp -= n; if (boss.hp <= 0) killBoss(); syncHud(); return boss ? boss.hp : 0; },
+  /** Kill the boss outright (test helper). */
+  killBoss(){ if (!boss) return false; boss.hp = 0; killBoss(); return true; },
+  /** Enemy bullets currently in flight. */
+  bossShots: () => ebullets.filter(b => b.boss).length,
 };
 })();
