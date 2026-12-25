@@ -37,6 +37,19 @@
     font-size:12.5px;letter-spacing:1.4px;opacity:.42}
   #hint b{color:var(--honey)}
 
+  /* ---------- 裝備列 ---------- */
+  #gear{position:absolute;left:0;right:0;top:138px;display:flex;gap:8px;
+    justify-content:center;align-items:center;pointer-events:none}
+  .gearChip{display:none;align-items:center;gap:6px;
+    background:rgba(10,14,26,.72);backdrop-filter:blur(9px);
+    border:1px solid rgba(255,255,255,.12);border-radius:11px;
+    padding:5px 12px;font-size:13px;font-weight:700;letter-spacing:.6px}
+  .gearChip.on{display:flex}
+  .gearChip .gname{color:var(--honey)}
+  .gearChip .gtime{opacity:.7;font-weight:600;font-size:12px}
+  #gearShields .gname{color:#ffd23f}
+  .gearIcon{width:15px;height:15px;border-radius:4px;display:inline-block}
+
   /* ---------- 開場 / 結束 ---------- */
   #overlay{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;
     background:radial-gradient(ellipse at 50% 42%,#16203a 0%,#080b14 70%);
@@ -63,6 +76,16 @@
   #go:hover{filter:brightness(1.1)}
   #bestLine{margin-top:20px;font-size:13px;opacity:.6}
   #bestLine b{color:var(--pink);font-size:17px}
+
+  /* ---------- 裝備圖例（標題頁） ---------- */
+  #legend{margin-top:18px;display:flex;flex-wrap:wrap;gap:7px 10px;
+    justify-content:center;max-width:420px;margin-left:auto;margin-right:auto}
+  .lg{display:flex;align-items:center;gap:5px;font-size:11.5px;opacity:.72;
+    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);
+    border-radius:9px;padding:4px 9px;white-space:nowrap}
+  .lg b{color:#fff;font-weight:700;margin-right:2px}
+  .lgIcon{width:11px;height:11px;border-radius:3px;display:inline-block;
+    box-shadow:0 0 8px currentColor;flex:none}
   #note{margin-top:16px;font-size:11.5px;opacity:.38;line-height:1.8}
 
   /* ---------- 中央提示 ---------- */
@@ -93,6 +116,15 @@
     .heart{font-size:19px}
     #hint{font-size:11px;padding:0 14px;bottom:8px}
     #msgt{font-size:34px}
+    /* the gear row sits just under the mobile HUD cards (they end at 110px) */
+    #gear{top:118px;gap:6px}
+    .gearChip{padding:4px 9px;font-size:11.5px;border-radius:9px}
+    .gearChip .gtime{font-size:11px}
+    .gearIcon{width:12px;height:12px}
+    /* the legend wraps tighter so the title screen still fits on a phone */
+    #legend{gap:5px 6px;margin-top:14px;max-width:330px}
+    .lg{font-size:10.5px;padding:3px 7px;gap:4px}
+    .lgIcon{width:9px;height:9px}
   }
   /* iPhone notch / home indicator */
   @supports (padding:max(0px)){
@@ -115,6 +147,10 @@
     </div>
   </div>
   <div id="hint">移動滑鼠 = 移動並<b>自動瞄準開火</b>　·　<kbd>Space</kbd> 也可射擊　·　<kbd>P</kbd> 暫停</div>
+  <div id="gear">
+    <span id="gearWeapon" class="gearChip"></span>
+    <span id="gearShields" class="gearChip"></span>
+  </div>
   <div id="msg"><div id="msgt"></div><div id="msgs"></div></div>
 </div>
 
@@ -130,6 +166,13 @@
       <div class="step"><b>Step 3</b>躲開俯衝的蜂群，射爆它們拿分數</div>
     </div>
     <button id="go">開始出擊</button>
+    <div id="legend">
+      <div class="lg"><span class="lgIcon" style="background:#4fd6ff"></span><b>散射槍</b>三向射擊</div>
+      <div class="lg"><span class="lgIcon" style="background:#8ee34a"></span><b>連射槍</b>射速加倍</div>
+      <div class="lg"><span class="lgIcon" style="background:#ff9f1c"></span><b>穿甲彈</b>貫穿蜜蜂</div>
+      <div class="lg"><span class="lgIcon" style="background:#ff4f8b"></span><b>散彈槍</b>五發散射</div>
+      <div class="lg"><span class="lgIcon" style="background:#ffd23f"></span><b>護盾</b>擋下一次傷害</div>
+    </div>
     <div id="bestLine">最高分 <b id="bestOverlay">0</b></div>
     <div id="note">純程式碼生成 · 零素材檔 · 全離線可玩<br>鍵盤 <b>A/D</b> 或 <b>← →</b> 也能移動</div>
   </div>

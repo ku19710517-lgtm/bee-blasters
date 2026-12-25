@@ -72,6 +72,8 @@ const sfx = (() => {
     hurt(){  noise(0.42, 0.13); tone(190, 0.35, 'sawtooth', 0.07, -140); },
     wave(){  tone(520, 0.10, 'triangle', 0.05); setTimeout(()=>tone(780,0.14,'triangle',0.05), 90); },
     over(){  tone(300, 0.55, 'sawtooth', 0.07, -230); },
+    pickup(){ tone(660, 0.09, 'triangle', 0.05); setTimeout(()=>tone(990,0.12,'triangle',0.05), 80); },
+    shield(){ tone(300, 0.26, 'sine', 0.06, 420); tone(700, 0.14, 'triangle', 0.035, -200); },
     toggle(){ muted = !muted; return !muted; },
     get muted(){ return muted; },
   };
@@ -89,11 +91,56 @@ const CFG = {
   beeR: 21,
   hp: 3,                  // bees that take 2 hits
   lives: 3,
+  dropChance: 0.17,       // chance a killed bee drops an item
+  dropFall: 105,          // how fast a dropped item sinks
+  itemLife: 7.5,          // seconds before an unpicked item disappears
+  itemR: 15,
 };
+
+/* ------------------------------------------------------------------ ITEMS
+   Four weapons plus one shield.  A killed bee drops one of these, it falls
+   down the screen, and the player has to fly into it to pick it up.
+   - SPREAD  : three-way shot
+   - RAPID   : much faster fire
+   - PIERCE  : bullets punch through several bees
+   - SHOTGUN : five fat pellets, wide
+   - SHIELD  : not a weapon - it absorbs one hit (the "protective gear") */
+const ITEMS = {
+  spread: {
+    name: '散射', label: '散射槍', col: '#4fd6ff', glyph: 'spread',
+    dur: 12, desc: '三向射擊',
+  },
+  rapid: {
+    name: '連射', label: '連射槍', col: '#8ee34a', glyph: 'rapid',
+    dur: 10, desc: '射速加倍',
+  },
+  pierce: {
+    name: '穿甲', label: '穿甲彈', col: '#ff9f1c', glyph: 'pierce',
+    dur: 12, desc: '子彈貫穿',
+  },
+  shotgun: {
+    name: '散彈', label: '散彈槍', col: '#ff4f8b', glyph: 'shotgun',
+    dur: 10, desc: '五發散射',
+  },
+  shield: {
+    name: '護盾', label: '護盾', col: '#ffd23f', glyph: 'shield',
+    dur: 0, desc: '擋下一次傷害', shield: 1,
+  },
+};
+const ITEM_KEYS = Object.keys(ITEMS);
+
 
 /* ------------------------------------------------------------------ STATE */
 const player = { x: 0, y: 0, r: 17, cool: 0, inv: 0, alive: true };
 let bees = [], bullets = [], ebullets = [], blasts = [], floaters = [], stars = [];
+let items = [];               // falling pickups
+let weapon = null;            // current weapon key (null = default)
+let weaponT = 0;              // seconds left on the current weapon
+let shields = 0;              // protective gear: each one absorbs one hit
+let gearTick = 0;             // HUD countdown refresh timer
+let dropCount = 0;            // total items ever dropped (stat + test)
+let shotCount = 0;            // bullets fired in the most recent shot
+let totalShots = 0;           // total shots fired
 let score = 0, wave = 1, lives = CFG.lives, best = 0, waveClearT = 0;
 let state = 'title';       // title | playing | over | paused
 let last = 0, tGlobal = 0, shake = 0, flash = 0, msgT = 0;
@@ -112,6 +159,8 @@ const el = {
   msgt: document.getElementById('msgt'),
   msgs: document.getElementById('msgs'),
   flash: document.getElementById('flash'),
+  gearWeapon: document.getElementById('gearWeapon'),
+  gearShields: document.getElementById('gearShields'),
 };
 
 function setMsg(title, sub, dur=1.6){
@@ -233,7 +282,8 @@ function setMenu(on){
 function startGame(){
   if (state === 'playing') return;   // a touch + its synthetic click can both fire
   score = 0; wave = 1; lives = CFG.lives;
-  bullets = []; ebullets = []; blasts = []; floaters = [];
+  bullets = []; ebullets = []; blasts = []; floaters = []; items = [];
+  weapon = null; weaponT = 0; shields = 0;
   makeWave(wave);
   resetPlayer();
   state = 'playing';
@@ -275,7 +325,7 @@ function updatePlayer(dt){
   player.cool -= dt;
   const aiming = mouse.active && state === 'playing';
   if (player.cool <= 0){
-    player.cool = CFG.fireRate;
+    player.cool = fireInterval();
     let ang = -Math.PI/2;                       // default: straight up
     if (aiming && !mouse.touchLow){
       const dx = mouse.x - player.x, dy = mouse.y - player.y;
@@ -290,10 +340,43 @@ function updatePlayer(dt){
         ang = Math.atan2(dy, dx);
       }
     }
-    bullets.push({x: player.x + Math.cos(ang)*20, y: player.y + Math.sin(ang)*20,
-                  vx: Math.cos(ang)*CFG.bulletSpeed, vy: Math.sin(ang)*CFG.bulletSpeed, life: 1.4});
+    fireWeapon(ang);
     sfx.shoot();
   }
+}
+
+/* ------------------------------------------------------------------ WEAPONS
+   Each weapon changes how the shot is produced.  The bullet shape itself is
+   carried on the bullet so the renderer can draw it differently. */
+function fireInterval(){
+  if (weapon === 'rapid') return CFG.fireRate * 0.42;
+  if (weapon === 'shotgun') return CFG.fireRate * 1.55;
+  return CFG.fireRate;
+}
+function fireWeapon(ang){
+  const before = bullets.length;
+  const push = (a, speed, kind, r, pierce) => {
+    bullets.push({x: player.x + Math.cos(a)*20, y: player.y + Math.sin(a)*20,
+                  vx: Math.cos(a)*speed, vy: Math.sin(a)*speed, life: kind==='pellet' ? 0.75 : 1.4,
+                  kind, r: r || 3.1, pierce: pierce || 0, hit: new Set()});
+  };
+  switch (weapon){
+    case 'spread':
+      push(ang, CFG.bulletSpeed, 'spread');
+      push(ang - 0.30, CFG.bulletSpeed, 'spread');
+      push(ang + 0.30, CFG.bulletSpeed, 'spread');
+      break;
+    case 'shotgun':
+      for (const off of [-0.36, -0.18, 0, 0.18, 0.36]) push(ang + off, CFG.bulletSpeed*0.82, 'pellet', 4.4);
+      break;
+    case 'pierce':
+      push(ang, CFG.bulletSpeed*1.12, 'pierce', 4.0, 3);
+      break;
+    default:
+      push(ang, CFG.bulletSpeed, 'normal');
+  }
+  shotCount = bullets.length - before;      // bullets produced by THIS shot
+  totalShots++;
 }
 
 /** The live bee closest to a point, used by the phone steering mode. */
@@ -306,6 +389,65 @@ function nearestBeeAbove(x, y){
     if (dy < -10 && d < bd){ bd = d; best = b; }
   }
   return best;
+}
+
+/* ------------------------------------------------------------------ ITEMS
+   The pickup system.  A killed bee may drop an item; the item falls down
+   the screen and the player flies into it to collect it.  Weapons replace
+   the current weapon for a while; the shield stacks as protective gear. */
+function maybeDrop(x, y){
+  if (Math.random() > CFG.dropChance) return;
+  // Shields become more common as the run goes on, so the late waves are
+  // survivable with the gear you have collected.
+  const pool = wave >= 4 ? ITEM_KEYS : ITEM_KEYS.filter(k => k !== 'shield');
+  const key = pool[(Math.random()*pool.length) | 0];
+  items.push({key, x, y, vy: CFG.dropFall, life: CFG.itemLife, spin: rand(0,TAU), born: tGlobal});
+  dropCount++;
+}
+
+function updateItems(dt){
+  for (let i=items.length-1; i>=0; i--){
+    const it = items[i];
+    it.y += it.vy*dt;
+    it.spin += dt*2.4;
+    it.life -= dt;
+    if (it.life <= 0 || it.y > H + 30){ items.splice(i,1); continue; }
+    // picked up?
+    if (player.alive && state === 'playing'){
+      const dx = it.x - player.x, dy = it.y - player.y;
+      const rr = CFG.itemR + player.r;
+      if (dx*dx + dy*dy < rr*rr){
+        collect(it);
+        items.splice(i,1);
+      }
+    }
+  }
+  // weapon timer
+  if (weapon){
+    weaponT -= dt;
+    gearTick += dt;
+    if (gearTick >= 0.25){ gearTick = 0; syncGear(); }   // countdown refresh
+    if (weaponT <= 0){
+      weapon = null; weaponT = 0;
+      setMsg('武器結束', '回到標準射擊', 1.1);
+      syncHud();
+    }
+  }
+}
+
+function collect(it){
+  const def = ITEMS[it.key];
+  sfx.pickup();
+  floatText(it.x, it.y - 14, def.name, def.col);
+  if (def.shield){
+    shields += def.shield;                     // protective gear stacks
+    setMsg('取得護盾', `可擋 ${shields} 次傷害`, 1.3);
+  } else {
+    weapon = it.key;
+    weaponT = def.dur;
+    setMsg(def.label, `${def.desc} · ${def.dur} 秒`, 1.3);
+  }
+  syncHud();
 }
 
 /* ------------------------------------------------------------------ BEES */
@@ -373,6 +515,19 @@ function updateBees(dt){
 
 function hurtPlayer(){
   if (state !== 'playing') return;      // no more deaths once the game is over
+  // Protective gear first: a shield eats the hit instead of a life.
+  if (shields > 0){
+    shields--;
+    player.inv = 1.4;
+    boom(player.x, player.y, false);
+    sfx.shield();
+    flash = 0.22;
+    el.flash.style.opacity = '0.22';
+    floatText(player.x, player.y - 26, '護盾擋下', '#ffd23f');
+    setMsg('護盾擋下！', `還有 ${shields} 面護盾`, 1.1);
+    syncHud();
+    return;
+  }
   lives = Math.max(0, lives - 1);
   player.inv = 2.2;
   boom(player.x, player.y, true);
@@ -408,10 +563,12 @@ function updateBullets(dt){
     // hit a bee?
     for (const q of bees){
       if (q.dead) continue;
+      // a piercing bullet remembers what it already hit and passes through
+      if (b.hit && b.hit.has(q)) continue;
       const dx = q.x - b.x, dy = q.y - b.y;
-      const rr = CFG.beeR + 4;
+      const rr = CFG.beeR + (b.r || 3);
       if (dx*dx + dy*dy < rr*rr){
-        bullets.splice(i,1);
+        if (b.hit) b.hit.add(q);
         q.hp--; q.flash = 0.12;
         sfx.hit();
         if (q.hp <= 0){
@@ -421,11 +578,13 @@ function updateBullets(dt){
           score += pts;
           floatText(q.x, q.y-8, '+'+pts, '#ffd23f');
           sfx.boom();
+          maybeDrop(q.x, q.y);
           syncHud();
         } else {
           boom(b.x, b.y, false);
         }
-        break;
+        if (b.pierce > 0){ b.pierce--; }       // keeps flying through
+        else { bullets.splice(i,1); break; }
       }
     }
   }
@@ -622,6 +781,104 @@ function drawPlayer(t){
   ctx.beginPath(); ctx.arc(0, -R*1.62, R*0.16, 0, TAU); ctx.fill();
 
   ctx.restore();
+
+  // PROTECTIVE GEAR: a shield bubble around the ship.  One ring per shield.
+  if (shields > 0) drawShieldAura(t);
+}
+
+/* A glowing bubble around the ship - one ring per unspent shield. */
+function drawShieldAura(t){
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  for (let i = 0; i < shields; i++){
+    const rr = player.r + 9 + i*7;
+    const pulse = 1 + Math.sin(t*4 + i)*0.06;
+    ctx.strokeStyle = `rgba(255,210,63,${0.75 - i*0.16})`;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(0, 0, rr*pulse, 0, TAU); ctx.stroke();
+    ctx.fillStyle = `rgba(255,210,63,${0.10 - i*0.025})`;
+    ctx.beginPath(); ctx.arc(0, 0, rr*pulse, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ------------------------------------------------------------------ ITEMS
+   A dropped pickup: a rotating hexagon badge with the weapon's glyph, plus
+   a soft glow so it reads against the dark background. */
+function drawItem(it, t){
+  const def = ITEMS[it.key];
+  const R = CFG.itemR;
+  const bob = Math.sin(t*3 + it.spin)*3;
+  const fade = it.life < 1.5 ? (0.35 + 0.65*Math.abs(Math.sin(t*9))) : 1;
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.translate(it.x, it.y + bob);
+
+  // glow
+  const gg = ctx.createRadialGradient(0,0,2, 0,0, R*2.1);
+  gg.addColorStop(0, def.col + '66'); gg.addColorStop(1, def.col + '00');
+  ctx.fillStyle = gg;
+  ctx.beginPath(); ctx.arc(0,0,R*2.1,0,TAU); ctx.fill();
+
+  // hexagon badge
+  ctx.save();
+  ctx.rotate(it.spin*0.5);
+  ctx.beginPath();
+  for (let i=0;i<6;i++){
+    const a = Math.PI/3*i + Math.PI/6;
+    const x = Math.cos(a)*R, y = Math.sin(a)*R;
+    i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(12,18,34,0.88)'; ctx.fill();
+  ctx.strokeStyle = def.col; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.restore();
+
+  // glyph
+  ctx.strokeStyle = def.col; ctx.fillStyle = def.col; ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  switch (def.glyph){
+    case 'spread': {
+      for (const a of [-0.5, 0, 0.5]){
+        ctx.beginPath();
+        ctx.moveTo(-Math.sin(a)*7, 7 - Math.cos(a)*7);
+        ctx.lineTo( Math.sin(a)*7, 7 + Math.cos(a)*7);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'rapid':
+      for (let i=0;i<3;i++){
+        ctx.beginPath();
+        ctx.moveTo(-7, -6 + i*6); ctx.lineTo(5, -8 + i*6);
+        ctx.stroke();
+      }
+      break;
+    case 'pierce':
+      ctx.beginPath();
+      ctx.moveTo(0, -9); ctx.lineTo(0, 8); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-5, -3); ctx.lineTo(0, -9); ctx.lineTo(5, -3);
+      ctx.stroke();
+      break;
+    case 'shotgun':
+      for (const a of [-0.55, 0, 0.55]){
+        ctx.beginPath();
+        ctx.moveTo(0, 6);
+        ctx.lineTo(Math.sin(a)*10, 6 - Math.cos(a)*10);
+        ctx.stroke();
+      }
+      ctx.beginPath(); ctx.arc(0, 7, 3.4, 0, TAU); ctx.fill();
+      break;
+    case 'shield':
+      ctx.beginPath();
+      ctx.moveTo(0, -9); ctx.lineTo(7, -5); ctx.lineTo(7, 3);
+      ctx.quadraticCurveTo(0, 10, -7, 3); ctx.lineTo(-7, -5);
+      ctx.closePath(); ctx.stroke();
+      break;
+  }
+  ctx.restore();
 }
 
 /* ------------------------------------------------------------------ RETICLE
@@ -727,13 +984,33 @@ function render(t){
   }
   // player bullets
   for (const b of bullets){
-    ctx.strokeStyle = 'rgba(255,235,150,0.55)'; ctx.lineWidth = 3.4;
-    ctx.beginPath(); ctx.moveTo(b.x,b.y); ctx.lineTo(b.x-b.vx*0.018, b.y-b.vy*0.018); ctx.stroke();
-    ctx.fillStyle = '#fff6c9';
-    ctx.beginPath(); ctx.arc(b.x, b.y, 3.1, 0, TAU); ctx.fill();
+    const r = b.r || 3.1;
+    if (b.kind === 'pellet'){
+      ctx.fillStyle = 'rgba(255,79,139,0.5)';
+      ctx.beginPath(); ctx.arc(b.x, b.y, r*1.9, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffd9e6';
+      ctx.beginPath(); ctx.arc(b.x, b.y, r*0.85, 0, TAU); ctx.fill();
+    } else if (b.kind === 'spread'){
+      ctx.strokeStyle = 'rgba(79,214,255,0.6)'; ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.moveTo(b.x,b.y); ctx.lineTo(b.x-b.vx*0.018, b.y-b.vy*0.018); ctx.stroke();
+      ctx.fillStyle = '#d6f6ff';
+      ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
+    } else if (b.kind === 'pierce'){
+      ctx.strokeStyle = 'rgba(255,159,28,0.7)'; ctx.lineWidth = 4.6;
+      ctx.beginPath(); ctx.moveTo(b.x,b.y); ctx.lineTo(b.x-b.vx*0.024, b.y-b.vy*0.024); ctx.stroke();
+      ctx.fillStyle = '#ffe9b8';
+      ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(255,235,150,0.55)'; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(b.x,b.y); ctx.lineTo(b.x-b.vx*0.018, b.y-b.vy*0.018); ctx.stroke();
+      ctx.fillStyle = '#fff6c9';
+      ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
+    }
   }
   // bees
   for (const b of bees) drawBee(b, t);
+  // dropped items
+  for (const it of items) drawItem(it, t);
   // player
   drawPlayer(t);
 
@@ -776,6 +1053,31 @@ function syncHud(){
   el.best.textContent = best;
   el.bestO.textContent = best;
   for (let i=0;i<3;i++) el.h[i].classList.toggle('dead', i >= lives);
+  syncGear();
+}
+
+/* The gear chips under the top bar: current weapon + remaining shields. */
+function syncGear(){
+  const w = el.gearWeapon, s = el.gearShields;
+  if (!w || !s) return;
+  if (weapon){
+    const def = ITEMS[weapon];
+    w.classList.add('on');
+    w.innerHTML = `<span class="gearIcon" style="background:${def.col}"></span>`
+                + `<span class="gname">${def.label}</span>`
+                + `<span class="gtime">${Math.ceil(weaponT)}s</span>`;
+  } else {
+    w.classList.remove('on');
+    w.innerHTML = '';
+  }
+  if (shields > 0){
+    s.classList.add('on');
+    s.innerHTML = `<span class="gearIcon" style="background:#ffd23f"></span>`
+                + `<span class="gname">護盾 ×${shields}</span>`;
+  } else {
+    s.classList.remove('on');
+    s.innerHTML = '';
+  }
 }
 
 /* ------------------------------------------------------------------ LOOP */
@@ -792,6 +1094,7 @@ function tick(ts){
     updateBees(dt);
     updateBullets(dt);
     updateEnemyBullets(dt);
+    updateItems(dt);
   } else if (state === 'title'){
     // Idle demo bees so the title screen is not a dead frame.
     for (const b of bees){
@@ -835,12 +1138,42 @@ window.__bee = {
   /** Player ship position - used by the mobile test to prove the ship follows
       a finger. */
   player(){ return { x: player.x, y: player.y, alive: player.alive }; },
+  /* ---------------------------------------------------------------- GEAR */
+  /** Current equipment: weapon, its remaining seconds, and shield count. */
+  gear(){ return { weapon, weaponT: +weaponT.toFixed(2), shields, items: items.length,
+                   itemKeys: items.map(i => i.key) }; },
+  /** Bullets produced by the most recent shot - proves each weapon differs. */
+  shot(){ return shotCount; },
+  /** Total shots fired (test helper - proves RAPID fires faster). */
+  shotsFired(){ return totalShots; },
+  /** Y of the first falling item (test helper - proves items fall). */
+  itemY(){ return items.length ? items[0].y : null; },
+  /** Total items ever dropped (stat + test). */
+  drops(){ return dropCount; },
+  /** Reset the run to a clean, alive state (test helper). */
+  reset(){ score = 0; wave = 1; lives = CFG.lives; weapon = null; weaponT = 0; shields = 0;
+          items = []; bullets = []; ebullets = []; blasts = []; floaters = []; dropCount = 0;
+          totalShots = 0; shotCount = 0;
+          state = 'playing'; makeWave(1); resetPlayer(); syncHud(); return true; },
+  /** Set lives directly (test helper). */
+  setLives(n){ lives = n; syncHud(); return lives; },
+  /** Spawn a dropped item at a given spot (test helper). */
+  dropItem(key, x, y){ if (!ITEMS[key]) return false; items.push({key, x, y, vy: CFG.dropFall, life: CFG.itemLife, spin: 0, born: tGlobal}); return true; },
+  /** Give the player a weapon / shields directly (test helper). */
+  giveWeapon(key){ if (!ITEMS[key]) return false; weapon = key; weaponT = ITEMS[key].dur; syncHud(); return true; },
+  /** Set the remaining seconds on the current weapon (test helper). */
+  setWeaponTime(t){ weaponT = t; return weaponT; },
+  /** Remove all falling items (test helper - keeps a run deterministic). */
+  clearItems(){ items = []; return true; },
+  giveShield(n=1){ shields += n; syncHud(); return shields; },
+  /** Run one damage event, to prove the shield absorbs it. */
+  hurt(){ hurtPlayer(); return { lives, shields, state }; },
   /** Run N simulated seconds of gameplay deterministically. */
   sim(seconds){
     const dt = 1/60;
     for (let i=0;i<seconds*60;i++){
       tGlobal += dt;
-      updatePlayer(dt); updateBees(dt); updateBullets(dt); updateEnemyBullets(dt); updateFx(dt);
+      updatePlayer(dt); updateBees(dt); updateBullets(dt); updateEnemyBullets(dt); updateItems(dt); updateFx(dt);
     }
     return { score, wave, lives, bees: bees.length, state };
   },
