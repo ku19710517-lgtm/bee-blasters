@@ -91,6 +91,7 @@ const CFG = {
   beeR: 21,
   hp: 3,                  // bees that take 2 hits
   lives: 3,
+  maxLives: 6,            // hard cap so the heart row stays on screen
   dropChance: 0.17,       // chance a killed bee drops an item
   dropFall: 105,          // how fast a dropped item sinks
   itemLife: 7.5,          // seconds before an unpicked item disappears
@@ -126,6 +127,10 @@ const ITEMS = {
     name: '護盾', label: '護盾', col: '#ffd23f', glyph: 'shield',
     dur: 0, desc: '擋下一次傷害', shield: 1,
   },
+  life: {
+    name: '生命', label: '額外生命', col: '#ff7ab8', glyph: 'life',
+    dur: 0, desc: '多一條命', life: 1,
+  },
 };
 const ITEM_KEYS = Object.keys(ITEMS);
 
@@ -152,7 +157,7 @@ const el = {
   wave:  document.getElementById('wave'),
   best:  document.getElementById('best'),
   bestO: document.getElementById('bestOverlay'),
-  h: [document.getElementById('h1'), document.getElementById('h2'), document.getElementById('h3')],
+  hearts: document.getElementById('hearts'),
   overlay: document.getElementById('overlay'),
   go: document.getElementById('go'),
   msg: document.getElementById('msg'),
@@ -397,9 +402,13 @@ function nearestBeeAbove(x, y){
    the current weapon for a while; the shield stacks as protective gear. */
 function maybeDrop(x, y){
   if (Math.random() > CFG.dropChance) return;
-  // Shields become more common as the run goes on, so the late waves are
-  // survivable with the gear you have collected.
-  const pool = wave >= 4 ? ITEM_KEYS : ITEM_KEYS.filter(k => k !== 'shield');
+  // Shields and spare lives become more common as the run goes on, so the
+  // late waves are survivable with the gear you have collected.
+  const pool = [];
+  for (const k of ITEM_KEYS){
+    if ((k === 'shield' || k === 'life') && wave < 4) continue;
+    pool.push(k);
+  }
   const key = pool[(Math.random()*pool.length) | 0];
   items.push({key, x, y, vy: CFG.dropFall, life: CFG.itemLife, spin: rand(0,TAU), born: tGlobal});
   dropCount++;
@@ -442,6 +451,16 @@ function collect(it){
   if (def.shield){
     shields += def.shield;                     // protective gear stacks
     setMsg('取得護盾', `可擋 ${shields} 次傷害`, 1.3);
+  } else if (def.life){
+    // A spare life.  At the cap it still pays out points so the drop is
+    // never a dead pickup.
+    if (lives < CFG.maxLives){
+      lives++;
+      setMsg('額外生命！', `現在有 ${lives} 條命`, 1.3);
+    } else {
+      score += 50;
+      setMsg('生命已滿', '轉成 50 分', 1.2);
+    }
   } else {
     weapon = it.key;
     weaponT = def.dur;
@@ -877,6 +896,15 @@ function drawItem(it, t){
       ctx.quadraticCurveTo(0, 10, -7, 3); ctx.lineTo(-7, -5);
       ctx.closePath(); ctx.stroke();
       break;
+    case 'life':
+      // a little heart
+      ctx.beginPath();
+      ctx.moveTo(0, 8);
+      ctx.bezierCurveTo(-9, 1, -6, -7, 0, -3);
+      ctx.bezierCurveTo(6, -7, 9, 1, 0, 8);
+      ctx.closePath();
+      ctx.fill();
+      break;
   }
   ctx.restore();
 }
@@ -1052,8 +1080,28 @@ function syncHud(){
   el.wave.textContent = wave;
   el.best.textContent = best;
   el.bestO.textContent = best;
-  for (let i=0;i<3;i++) el.h[i].classList.toggle('dead', i >= lives);
+  syncHearts();
   syncGear();
+}
+
+/* The heart row is rebuilt whenever the life count changes, so a spare life
+   pickup can push it past the original three. */
+function syncHearts(){
+  const box = el.hearts;
+  if (!box) return;
+  const shown = Math.max(lives, CFG.lives);   // always show at least 3 slots
+  if (box.childElementCount !== shown){
+    box.innerHTML = '';
+    for (let i=0;i<shown;i++){
+      const s = document.createElement('span');
+      s.className = 'heart';
+      s.textContent = '🐝';
+      box.appendChild(s);
+    }
+  }
+  for (let i=0;i<box.childElementCount;i++){
+    box.children[i].classList.toggle('dead', i >= lives);
+  }
 }
 
 /* The gear chips under the top bar: current weapon + remaining shields. */
@@ -1166,6 +1214,12 @@ window.__bee = {
   /** Remove all falling items (test helper - keeps a run deterministic). */
   clearItems(){ items = []; return true; },
   giveShield(n=1){ shields += n; syncHud(); return shields; },
+  /** Give the player extra lives (test helper). */
+  giveLife(n=1){ lives = Math.min(CFG.maxLives, lives + n); syncHud(); return lives; },
+  /** The live heart row, so a test can count the visible hearts. */
+  hearts(){ const b = el.hearts; return { count: b ? b.childElementCount : 0,
+                                       alive: b ? [...b.children].filter(c => !c.classList.contains('dead')).length : 0,
+                                       lives }; },
   /** Run one damage event, to prove the shield absorbs it. */
   hurt(){ hurtPlayer(); return { lives, shields, state }; },
   /** Run N simulated seconds of gameplay deterministically. */

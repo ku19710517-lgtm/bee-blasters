@@ -31,6 +31,10 @@
   #lifeCard .v{font-size:10px;letter-spacing:2.4px;opacity:.52;margin-right:4px}
   .heart{font-size:23px;line-height:1;filter:drop-shadow(0 0 8px rgba(255,79,139,.65))}
   .heart.dead{opacity:.2;filter:none}
+  /* the heart row is rebuilt whenever the life count changes */
+  #hearts{display:inline-flex;gap:2px;align-items:center;flex-wrap:wrap;
+    max-width:150px;justify-content:flex-end}
+  #hearts .heart{font-size:19px}
 
   /* ---------- 底部提示 ---------- */
   #hint{position:absolute;bottom:14px;left:0;right:0;text-align:center;
@@ -143,7 +147,7 @@
     <div class="card" id="bestCard"><span class="k">Best</span><span class="v" id="best">0</span></div>
     <div class="card" id="lifeCard">
       <span class="v">Lives</span>
-      <span class="heart" id="h1">🐝</span><span class="heart" id="h2">🐝</span><span class="heart" id="h3">🐝</span>
+      <span id="hearts"></span>
     </div>
   </div>
   <div id="hint">移動滑鼠 = 移動並<b>自動瞄準開火</b>　·　<kbd>Space</kbd> 也可射擊　·　<kbd>P</kbd> 暫停</div>
@@ -172,6 +176,7 @@
       <div class="lg"><span class="lgIcon" style="background:#ff9f1c"></span><b>穿甲彈</b>貫穿蜜蜂</div>
       <div class="lg"><span class="lgIcon" style="background:#ff4f8b"></span><b>散彈槍</b>五發散射</div>
       <div class="lg"><span class="lgIcon" style="background:#ffd23f"></span><b>護盾</b>擋下一次傷害</div>
+      <div class="lg"><span class="lgIcon" style="background:#ff7ab8"></span><b>額外生命</b>多一條命</div>
     </div>
     <div id="bestLine">最高分 <b id="bestOverlay">0</b></div>
     <div id="note">純程式碼生成 · 零素材檔 · 全離線可玩<br>鍵盤 <b>A/D</b> 或 <b>← →</b> 也能移動</div>

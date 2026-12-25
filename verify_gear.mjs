@@ -196,19 +196,22 @@ out.dropRate = await page.evaluate(() => {
   return { kills: 60, drops: b.drops() };
 });
 
-// 10. all 5 item types can be spawned and collected
+// 10. all 6 item types can be spawned and collected
 out.allTypes = await page.evaluate(() => {
   const b = window.__bee;
   const res = {};
-  for (const key of ['spread','rapid','pierce','shotgun','shield']){
+  for (const key of ['spread','rapid','pierce','shotgun','shield','life']){
     b.reset();
     b.dropItem(key, b.player().x, b.player().y);
     b.sim(0.05);
     const g = b.gear();
-    res[key] = key === 'shield' ? g.shields === 1 : g.weapon === key;
+    if (key === 'shield') res[key] = g.shields === 1;
+    else if (key === 'life') res[key] = b.hearts().lives === 4;
+    else res[key] = g.weapon === key;
   }
   return res;
 });
+out.allTypesOk = Object.values(out.allTypes).every(Boolean);
 
 out.errors = errors.slice(0, 8);
 console.log(JSON.stringify(out, null, 1));
