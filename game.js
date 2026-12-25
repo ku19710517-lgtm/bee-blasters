@@ -151,6 +151,17 @@ function touchPoint(e){
 }
 addEventListener('touchstart', e => {
   touchPoint(e);
+  // The overlay button ("開始出擊" / "再戰一局") must keep its normal click
+  // behaviour, so do NOT preventDefault when the finger landed on it -
+  // preventDefault on touchstart cancels the synthetic click and the button
+  // would never fire on a phone.
+  const onButton = e.target && e.target.closest && e.target.closest('#go');
+  if (onButton){
+    // Restart only through the button, so a stray tap on the game-over
+    // screen does not silently throw the score away.
+    if (state === 'title' || state === 'over') startGame();
+    return;                     // let the browser fire the click normally
+  }
   if (state === 'title') startGame();
   e.preventDefault();
 }, {passive:false});
@@ -228,6 +239,7 @@ function startGame(){
   state = 'playing';
   setMenu(false);
   el.overlay.classList.add('hide');
+  el.go.textContent = '開始出擊';
   hideMsg();
   sfx.wave();
   setMsg('第 1 波', IS_TOUCH ? '手指拖曳＝移動並自動開火' : '移動滑鼠開始！', 1.6);
@@ -378,7 +390,8 @@ function hurtPlayer(){
     el.msg.style.top = '50%';
     el.overlay.classList.remove('hide');
     document.getElementById('logo').textContent = '再戰一局';
-    document.getElementById('tag').textContent = 'Bee Blasters · Press START';
+    document.getElementById('tag').textContent = IS_TOUCH ? 'Bee Blasters · 點下面再玩' : 'Bee Blasters · Press START';
+    el.go.textContent = '再戰一局';
     sfx.over();
   } else {
     setMsg('被撞到了！', `還有 ${lives} 條命`, 1.3);
