@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>小蜜蜂出擊 · BEE BLASTERS</title>
+<style>
+  :root{
+    --honey:#ffd23f; --amber:#ff9f1c; --ink:#0a0d18;
+    --cyan:#4fd6ff; --pink:#ff4f8b; --leaf:#8ee34a;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:100%;height:100%;overflow:hidden;background:var(--ink);
+    font-family:"Segoe UI","Microsoft JhengHei",system-ui,sans-serif;
+    color:#eef3ff;-webkit-user-select:none;user-select:none;touch-action:none;cursor:none}
+  canvas{display:block}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:10}
+
+  /* ---------- 頂部狀態列 ---------- */
+  #top{position:absolute;top:0;left:0;right:0;display:flex;gap:10px;
+    align-items:stretch;padding:12px 14px}
+  .card{background:rgba(10,14,26,.72);backdrop-filter:blur(9px);
+    border:1px solid rgba(255,255,255,.10);border-radius:13px;
+    padding:8px 15px;display:flex;flex-direction:column;justify-content:center}
+  .k{font-size:10px;letter-spacing:2.4px;opacity:.52;text-transform:uppercase;line-height:1.5}
+  .v{font-size:24px;font-weight:800;line-height:1.12;font-variant-numeric:tabular-nums}
+  #scoreCard .v{color:var(--honey);text-shadow:0 0 16px rgba(255,210,63,.5)}
+  #waveCard .v{color:var(--cyan);text-shadow:0 0 16px rgba(79,214,255,.45)}
+  #bestCard .v{color:var(--pink);text-shadow:0 0 16px rgba(255,79,139,.42);font-size:20px}
+  #lifeCard{margin-left:auto;display:flex;align-items:center;gap:7px}
+  #lifeCard .v{font-size:10px;letter-spacing:2.4px;opacity:.52;margin-right:4px}
+  .heart{font-size:23px;line-height:1;filter:drop-shadow(0 0 8px rgba(255,79,139,.65))}
+  .heart.dead{opacity:.2;filter:none}
+
+  /* ---------- 底部提示 ---------- */
+  #hint{position:absolute;bottom:14px;left:0;right:0;text-align:center;
+    font-size:12.5px;letter-spacing:1.4px;opacity:.42}
+  #hint b{color:var(--honey)}
+
+  /* ---------- 開場 / 結束 ---------- */
+  #overlay{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 42%,#16203a 0%,#080b14 70%);
+    transition:opacity .45s}
+  #overlay.hide{opacity:0;pointer-events:none}
+  #panel{text-align:center;max-width:640px;padding:0 26px}
+  #logo{font-size:62px;font-weight:900;letter-spacing:-1px;line-height:1;
+    background:linear-gradient(96deg,#fff 4%,var(--honey) 40%,var(--amber) 70%,var(--pink) 96%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 0 28px rgba(255,159,28,.35))}
+  #tag{margin-top:11px;font-size:12px;letter-spacing:5px;opacity:.5;text-transform:uppercase}
+  #steps{margin:30px 0 8px;display:flex;gap:11px;justify-content:center;flex-wrap:wrap}
+  .step{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.13);
+    border-radius:11px;padding:10px 15px;font-size:13px;opacity:.9;max-width:210px;text-align:left}
+  .step b{color:var(--honey);display:block;font-size:11px;letter-spacing:1.6px;
+    margin-bottom:4px;text-transform:uppercase}
+  #go{margin-top:26px;display:inline-block;background:linear-gradient(96deg,var(--honey),var(--amber));
+        color:#241400;font-weight:800;font-size:18px;padding:14px 50px;border:0;border-radius:12px;
+        cursor:pointer;letter-spacing:2px;font-family:inherit;
+        box-shadow:0 0 30px rgba(255,159,28,.32)}
+  /* On the menus the real pointer comes back, so the button is findable.
+     During play the canvas draws its own reticle instead. */
+  body.menu{cursor:default}
+  #go:hover{filter:brightness(1.1)}
+  #bestLine{margin-top:20px;font-size:13px;opacity:.6}
+  #bestLine b{color:var(--pink);font-size:17px}
+  #note{margin-top:16px;font-size:11.5px;opacity:.38;line-height:1.8}
+
+  /* ---------- 中央提示 ---------- */
+  #msg{position:absolute;top:38%;left:50%;transform:translate(-50%,-50%);
+    text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
+  #msg.show{opacity:1}
+  #msgt{font-size:46px;font-weight:900;letter-spacing:2px;
+    text-shadow:0 0 30px rgba(255,159,28,.6)}
+  #msgs{margin-top:10px;font-size:14px;opacity:.78;letter-spacing:1px}
+
+  #flash{position:fixed;inset:0;z-index:20;background:#ff3355;opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div id="top">
+    <div class="card" id="scoreCard"><span class="k">Score</span><span class="v" id="score">0</span></div>
+    <div class="card" id="waveCard"><span class="k">Wave</span><span class="v" id="wave">1</span></div>
+    <div class="card" id="bestCard"><span class="k">Best</span><span class="v" id="best">0</span></div>
+    <div class="card" id="lifeCard">
+      <span class="v">Lives</span>
+      <span class="heart" id="h1">🐝</span><span class="heart" id="h2">🐝</span><span class="heart" id="h3">🐝</span>
+    </div>
+  </div>
+  <div id="hint">移動滑鼠 = 移動並<b>自動瞄準開火</b>　·　<kbd>Space</kbd> 也可射擊　·　<kbd>P</kbd> 暫停</div>
+  <div id="msg"><div id="msgt"></div><div id="msgs"></div></div>
+</div>
+
+<div id="flash"></div>
+
+<div id="overlay">
+  <div id="panel">
+    <div id="logo">小蜜蜂出擊</div>
+    <div id="tag">BEE BLASTERS · Pure Canvas 2D</div>
+    <div id="steps">
+      <div class="step"><b>Step 1</b>移動滑鼠，你的飛船會跟著移動</div>
+      <div class="step"><b>Step 2</b>飛船會自動朝滑鼠方向開火</div>
+      <div class="step"><b>Step 3</b>躲開俯衝的蜂群，射爆它們拿分數</div>
+    </div>
+    <button id="go">開始出擊</button>
+    <div id="bestLine">最高分 <b id="bestOverlay">0</b></div>
+    <div id="note">純程式碼生成 · 零素材檔 · 全離線可玩<br>鍵盤 <b>A/D</b> 或 <b>← →</b> 也能移動</div>
+  </div>
+</div>
+
+<script src="./game.js"></script>
+</body>
+</html>
