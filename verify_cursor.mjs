@@ -4,7 +4,7 @@
 import { createRequire } from 'module';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
-import { dirname } from 'path';
+import { dirname, join } from 'path';
 const require = createRequire(import.meta.url);
 const gRoot = process.env.NPM_GLOBAL_ROOT || execSync('npm root -g').toString().trim();
 const { chromium } = require(gRoot.replace(/\\/g, '/') + '/playwright');

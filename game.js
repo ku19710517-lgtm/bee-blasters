@@ -123,16 +123,42 @@ function setMsg(title, sub, dur=1.6){
 }
 function hideMsg(){ el.msg.classList.remove('show'); msgT = 0; }
 
-/* ------------------------------------------------------------------ INPUT */
-const mouse = { x: 0, y: 0, active: false };
+/* ------------------------------------------------------------------ INPUT
+   mouse.active means "there is an aim point right now".
+   touchLow marks the phone case: the finger rests in the bottom third of the
+   screen, so it cannot also aim at a bee up in the swarm.  In that mode the
+   ship steers left/right with the finger and shoots straight up on its own. */
+const mouse = { x: 0, y: 0, active: false, touchLow: false };
 const keys = Object.create(null);
 
-addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; });
+addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; mouse.touchLow = false; });
 addEventListener('mousedown', () => { if (state === 'title') startGame(); });
-addEventListener('touchmove', e => {
-  if (e.touches.length){ mouse.x = e.touches[0].clientX; mouse.y = e.touches[0].clientY; mouse.active = true; }
+
+/* ------------------------------------------------------------------ TOUCH
+   Phones have no mouse.  A finger drag steers the ship and auto-fires.
+   Two things matter for it to feel right on a phone:
+   - touchstart must set the aim point too, otherwise the first tap does
+     nothing until the finger moves;
+   - the ship keeps firing at the last contact point after the finger lifts,
+     so you can rest your thumb and still shoot. */
+function touchPoint(e){
+  if (!e.touches.length) return;
+  mouse.x = e.touches[0].clientX;
+  mouse.y = e.touches[0].clientY;
+  mouse.active = true;
+  // Finger in the bottom third = steer only, the ship fires upward itself.
+  mouse.touchLow = mouse.y > H * 0.62;
+}
+addEventListener('touchstart', e => {
+  touchPoint(e);
+  if (state === 'title') startGame();
   e.preventDefault();
 }, {passive:false});
+addEventListener('touchmove', e => {
+  touchPoint(e);
+  e.preventDefault();
+}, {passive:false});
+addEventListener('touchend', e => { e.preventDefault(); }, {passive:false});
 addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space'){
@@ -194,6 +220,7 @@ function setMenu(on){
   document.body.classList.toggle('menu', !!on);
 }
 function startGame(){
+  if (state === 'playing') return;   // a touch + its synthetic click can both fire
   score = 0; wave = 1; lives = CFG.lives;
   bullets = []; ebullets = []; blasts = []; floaters = [];
   makeWave(wave);
@@ -203,7 +230,18 @@ function startGame(){
   el.overlay.classList.add('hide');
   hideMsg();
   sfx.wave();
-  setMsg('第 1 波', '移動滑鼠開始！', 1.4);
+  setMsg('第 1 波', IS_TOUCH ? '手指拖曳＝移動並自動開火' : '移動滑鼠開始！', 1.6);
+}
+
+/* Swap the mouse wording for finger wording on a touch device. */
+const IS_TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+if (IS_TOUCH){
+  const h = document.getElementById('hint');
+  if (h) h.innerHTML = '手指<b>拖曳</b>＝左右移動　·　會自動往上開火';
+  const steps = document.querySelectorAll('#steps .step');
+  if (steps[0]) steps[0].innerHTML = '<b>Step 1</b>用手指在螢幕下方左右拖曳';
+  if (steps[1]) steps[1].innerHTML = '<b>Step 2</b>飛船會自動朝蜂群開火';
+  if (steps[2]) steps[2].innerHTML = '<b>Step 3</b>躲開俯衝的蜂群，射爆它們拿分數';
 }
 
 function updatePlayer(dt){
@@ -218,7 +256,6 @@ function updatePlayer(dt){
   }
   player.x = clamp(player.x, 26, W-26);
   player.y = H - 92;
-
   if (player.inv > 0) player.inv -= dt;
 
   // Auto-fire toward the mouse.  This is what makes the game playable with
@@ -227,15 +264,36 @@ function updatePlayer(dt){
   const aiming = mouse.active && state === 'playing';
   if (player.cool <= 0){
     player.cool = CFG.fireRate;
-    let ang = -Math.PI/2;
-    if (aiming){
+    let ang = -Math.PI/2;                       // default: straight up
+    if (aiming && !mouse.touchLow){
       const dx = mouse.x - player.x, dy = mouse.y - player.y;
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) ang = Math.atan2(dy, dx);
+    }
+    // touchLow: the finger only steers.  Aim at the nearest bee above the
+    // ship so a thumb at the bottom of the screen still kills things.
+    if (aiming && mouse.touchLow){
+      const target = nearestBeeAbove(player.x, player.y);
+      if (target){
+        const dx = target.x - player.x, dy = target.y - player.y;
+        ang = Math.atan2(dy, dx);
+      }
     }
     bullets.push({x: player.x + Math.cos(ang)*20, y: player.y + Math.sin(ang)*20,
                   vx: Math.cos(ang)*CFG.bulletSpeed, vy: Math.sin(ang)*CFG.bulletSpeed, life: 1.4});
     sfx.shoot();
   }
+}
+
+/** The live bee closest to a point, used by the phone steering mode. */
+function nearestBeeAbove(x, y){
+  let best = null, bd = Infinity;
+  for (const b of bees){
+    if (b.dead || b.state !== 'formation') continue;
+    const dx = b.x - x, dy = b.y - y;
+    const d = dx*dx + dy*dy;
+    if (dy < -10 && d < bd){ bd = d; best = b; }
+  }
+  return best;
 }
 
 /* ------------------------------------------------------------------ BEES */
@@ -560,7 +618,10 @@ function drawPlayer(t){
    is the single worst thing a mouse-driven game can do. */
 function drawReticle(t){
   if (!mouse.active) return;
-  const x = mouse.x, y = mouse.y;
+  // In the phone steering mode the finger sits at the bottom of the screen
+  // and is not an aim point, so the reticle follows the ship instead.
+  const x = mouse.touchLow ? player.x : mouse.x;
+  const y = mouse.touchLow ? player.y - 54 : mouse.y;
   const inMenu = state === 'title' || state === 'over' || state === 'paused';
   ctx.save();
   ctx.translate(x, y);
@@ -758,6 +819,9 @@ window.__bee = {
   reticle(){ return { x:Math.round(mouse.x), y:Math.round(mouse.y),
                       active:mouse.active, menu:document.body.classList.contains('menu'),
                       cssCursor:getComputedStyle(document.body).cursor }; },
+  /** Player ship position - used by the mobile test to prove the ship follows
+      a finger. */
+  player(){ return { x: player.x, y: player.y, alive: player.alive }; },
   /** Run N simulated seconds of gameplay deterministically. */
   sim(seconds){
     const dt = 1/60;

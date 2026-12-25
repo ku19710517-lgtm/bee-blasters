@@ -74,6 +74,31 @@
   #msgs{margin-top:10px;font-size:14px;opacity:.78;letter-spacing:1px}
 
   #flash{position:fixed;inset:0;z-index:20;background:#ff3355;opacity:0;pointer-events:none}
+
+  /* ---------- PHONE ---------- */
+  /* On a phone the finger is the control, so the mouse wording is wrong and
+     the layout has to survive a narrow screen. */
+  @media (max-width:560px){
+    #logo{font-size:44px}
+    #tag{font-size:10px;letter-spacing:3px}
+    #steps{gap:8px;margin:22px 0 6px}
+    .step{padding:9px 12px;font-size:12px;max-width:none}
+    #go{font-size:16px;padding:13px 40px;width:100%;max-width:280px}
+    #top{padding:8px 8px;gap:6px}
+    .card{padding:6px 9px;border-radius:11px}
+    .k{font-size:9px;letter-spacing:1.6px}
+    .v{font-size:19px}
+    #bestCard .v{font-size:16px}
+    #lifeCard .v{font-size:9px;letter-spacing:1.6px}
+    .heart{font-size:19px}
+    #hint{font-size:11px;padding:0 14px;bottom:8px}
+    #msgt{font-size:34px}
+  }
+  /* iPhone notch / home indicator */
+  @supports (padding:max(0px)){
+    #top{padding-top:max(8px, env(safe-area-inset-top))}
+    #hint{bottom:max(8px, env(safe-area-inset-bottom))}
+  }
 </style>
 </head>
 <body>
