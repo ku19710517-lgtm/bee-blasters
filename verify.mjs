@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const gRoot = process.env.NPM_GLOBAL_ROOT || execSync('npm root -g').toString().trim();
 const { chromium } = require(gRoot.replace(/\\/g, '/') + '/playwright');
 
-const DIR = dirname(fileURLToPath(import.meta.url));
+const DIR = join(dirname(fileURLToPath(import.meta.url)), 'screenshots');
 const URL = 'http://127.0.0.1:8766/?cb=' + Date.now();
 
 const browser = await chromium.launch({
